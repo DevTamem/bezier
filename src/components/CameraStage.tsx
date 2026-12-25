@@ -4,8 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Lenis from "lenis";
 import { GLYPHS, subpathsToSvgD } from "@/data/glyphs";
 import { evaluateTimeline } from "@/data/timeline";
+import { CurtainTransition } from "./CurtainTransition";
 import { HudTelemetry } from "./HudTelemetry";
 import { type ScreenCursor, VectorCursorLayer } from "./VectorCursor";
+
+const ACT1_END = 0.76;
+const MERGE_START = 0.78;
+const ACT2_START = 0.96;
 
 const GRID_STEP = 40;
 /**
@@ -75,7 +80,20 @@ export function CameraStage() {
     };
   }, []);
 
-  const snapshot = useMemo(() => evaluateTimeline(progress), [progress]);
+  // Remap raw progress p ∈ [0, 1] cleanly: 0.00 -> 0.76 is 100% untouched Act 1
+  const act1Progress = Math.max(0, Math.min(1, progress / ACT1_END));
+  const snapshot = useMemo(
+    () => evaluateTimeline(act1Progress),
+    [act1Progress]
+  );
+
+  const hudActLabel = progress >= ACT2_START ? "ACT_02" : "ACT_01";
+  const hudTargetLabel =
+    progress >= ACT2_START
+      ? "ACT_02"
+      : progress >= MERGE_START
+        ? "TRANSITION: 01 → 02"
+        : snapshot.activeTargetLabel;
 
   // Native SVG viewBox camera matching exact viewport aspect ratio (zero CSS scaling blur)
   const safeW = Math.max(1, viewport.width);
@@ -102,6 +120,14 @@ export function CameraStage() {
     screenX: ((c.x - viewBoxX) / viewBoxW) * safeW,
     screenY: ((c.y - viewBoxY) / viewBoxH) * safeH,
   }));
+
+  // Hand off parked C01/C02/C03 exact screen coordinates to CurtainTransition at p = 0.78 (zero duplicates)
+  const parkedCursors = screenCursors.map((c) => ({
+    id: c.id,
+    x: c.screenX,
+    y: c.screenY,
+  }));
+  const act1VisibleCursors = progress < MERGE_START ? screenCursors : [];
 
   // Track actively gripped handles & owning anchors for crisp hollow -> solid feedback
   const grippedSet = new Set<string>();
@@ -142,7 +168,7 @@ export function CameraStage() {
   const baselineScreenY = ((520 - viewBoxY) / viewBoxH) * safeH;
 
   return (
-    <div ref={containerRef} className="relative h-[900vh] w-full bg-black">
+    <div ref={containerRef} className="relative h-[1180vh] w-full bg-black">
       <div className="sticky top-0 h-screen w-screen overflow-hidden bg-black">
         {/* Full-Viewport Native SVG Camera (driven strictly by viewBox) */}
         <svg
@@ -429,14 +455,22 @@ export function CameraStage() {
           </div>
         )}
 
-        {/* 3 Persistent Anonymous Relay Cursors (mix-blend-mode: difference) */}
-        <VectorCursorLayer cursors={screenCursors} />
+        {/* 3 Persistent Anonymous Relay Cursors (hand off cleanly to CurtainTransition at p = 0.78) */}
+        <VectorCursorLayer cursors={act1VisibleCursors} />
 
-        {/* Minimal Clinical HUD Telemetry + 1px Bottom Progress Bar */}
+        {/* Act 1 -> Act 2 3-into-1 Cursor Merge + Bottom-Up Bézier Curtain Transition */}
+        <CurtainTransition
+          progress={progress}
+          viewport={viewport}
+          parkedCursors={parkedCursors}
+        />
+
+        {/* Minimal Clinical HUD Telemetry + 1px Bottom Progress Bar (difference-blended) */}
         <HudTelemetry
-          progress={snapshot.progress}
+          progress={progress}
           camera={snapshot.camera}
-          activeTargetLabel={snapshot.activeTargetLabel}
+          actLabel={hudActLabel}
+          activeTargetLabel={hudTargetLabel}
           showScrollPrompt={snapshot.showScrollPrompt}
         />
       </div>
