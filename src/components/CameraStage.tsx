@@ -4,13 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Lenis from "lenis";
 import { GLYPHS, subpathsToSvgD } from "@/data/glyphs";
 import { evaluateTimeline } from "@/data/timeline";
+import { Act2Logo } from "./Act2Logo";
 import { CurtainTransition } from "./CurtainTransition";
 import { HudTelemetry } from "./HudTelemetry";
 import { type ScreenCursor, VectorCursorLayer } from "./VectorCursor";
 
-const ACT1_END = 0.76;
-const MERGE_START = 0.78;
-const ACT2_START = 0.96;
+/**
+ * Total scroll height = 1660vh:
+ *   0.000 -> 0.540 (~896vh): Act 1 (100% untouched pacing)
+ *   0.540 -> 0.682 (~236vh): Hold + 3-into-1 cursor merge + bottom-up Bézier curtain
+ *   0.682 -> 1.000 (~528vh): Act 2 — The Tension Ribbon
+ */
+const ACT1_END = 0.54;
+const ACT2_START = 0.682;
 
 const GRID_STEP = 40;
 /**
@@ -80,20 +86,40 @@ export function CameraStage() {
     };
   }, []);
 
-  // Remap raw progress p ∈ [0, 1] cleanly: 0.00 -> 0.76 is 100% untouched Act 1
+  // Remap raw progress p ∈ [0, 1] proportionally so Act 1 (~896vh) & Curtain (~236vh) keep exact pacing
   const act1Progress = Math.max(0, Math.min(1, progress / ACT1_END));
+  const curtainPhase = Math.max(
+    0,
+    Math.min(1, (progress - ACT1_END) / (ACT2_START - ACT1_END))
+  );
+  // Maps curtainPhase [0, 1] into CurtainTransition's exact internal [0.76, 0.96] window
+  const curtainProgress = 0.76 + curtainPhase * 0.2;
+  const act2Active = progress >= ACT2_START;
+  const act2Progress = Math.max(
+    0,
+    Math.min(1, (progress - ACT2_START) / (1 - ACT2_START))
+  );
+
   const snapshot = useMemo(
     () => evaluateTimeline(act1Progress),
     [act1Progress]
   );
 
-  const hudActLabel = progress >= ACT2_START ? "ACT_02" : "ACT_01";
-  const hudTargetLabel =
-    progress >= ACT2_START
-      ? "ACT_02"
-      : progress >= MERGE_START
-        ? "TRANSITION: 01 → 02"
-        : snapshot.activeTargetLabel;
+  const hudActLabel = act2Active ? "ACT_02" : "ACT_01";
+  let hudTargetLabel = snapshot.activeTargetLabel;
+  if (act2Active) {
+    if (act2Progress < 0.22) {
+      hudTargetLabel = "ACT_02 / ORDER: 01 [LINEAR]";
+    } else if (act2Progress < 0.46) {
+      hudTargetLabel = "ACT_02 / ORDER: 02 [QUADRATIC]";
+    } else if (act2Progress < 0.76) {
+      hudTargetLabel = "ACT_02 / ORDER: 03 [CUBIC]";
+    } else {
+      hudTargetLabel = "ACT_02 / MARK_01 [LOCKED]";
+    }
+  } else if (curtainProgress >= 0.78) {
+    hudTargetLabel = "TRANSITION: 01 → 02";
+  }
 
   // Native SVG viewBox camera matching exact viewport aspect ratio (zero CSS scaling blur)
   const safeW = Math.max(1, viewport.width);
@@ -121,13 +147,13 @@ export function CameraStage() {
     screenY: ((c.y - viewBoxY) / viewBoxH) * safeH,
   }));
 
-  // Hand off parked C01/C02/C03 exact screen coordinates to CurtainTransition at p = 0.78 (zero duplicates)
+  // Hand off parked C01/C02/C03 exact screen coordinates to CurtainTransition at curtainProgress = 0.78 (zero duplicates)
   const parkedCursors = screenCursors.map((c) => ({
     id: c.id,
     x: c.screenX,
     y: c.screenY,
   }));
-  const act1VisibleCursors = progress < MERGE_START ? screenCursors : [];
+  const act1VisibleCursors = curtainProgress < 0.78 ? screenCursors : [];
 
   // Track actively gripped handles & owning anchors for crisp hollow -> solid feedback
   const grippedSet = new Set<string>();
@@ -168,7 +194,7 @@ export function CameraStage() {
   const baselineScreenY = ((520 - viewBoxY) / viewBoxH) * safeH;
 
   return (
-    <div ref={containerRef} className="relative h-[1180vh] w-full bg-black">
+    <div ref={containerRef} className="relative h-[1660vh] w-full bg-black">
       <div className="sticky top-0 h-screen w-screen overflow-hidden bg-black">
         {/* Full-Viewport Native SVG Camera (driven strictly by viewBox) */}
         <svg
@@ -460,9 +486,16 @@ export function CameraStage() {
 
         {/* Act 1 -> Act 2 3-into-1 Cursor Merge + Bottom-Up Bézier Curtain Transition */}
         <CurtainTransition
-          progress={progress}
+          progress={curtainProgress}
           viewport={viewport}
           parkedCursors={parkedCursors}
+        />
+
+        {/* Act 2: The Tension Ribbon (Linear -> Quadratic -> Cubic) */}
+        <Act2Logo
+          progress={act2Progress}
+          active={act2Active}
+          viewport={viewport}
         />
 
         {/* Minimal Clinical HUD Telemetry + 1px Bottom Progress Bar (difference-blended) */}

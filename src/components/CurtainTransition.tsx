@@ -31,7 +31,6 @@ const SCALE_END = 0.826;
 const LOCK_START = 0.822;
 const DRAG_START = 0.83;
 const DRAG_END = 0.96;
-const EXIT_END = 0.988;
 
 const GRID_STEP = 40;
 const MERGE_OFFSET_Y = 28;
@@ -209,7 +208,7 @@ export function CurtainTransition({
     ].join(" ");
   }
 
-  // 3. Merged giant cursor position, scale & tool state (0.818 -> 0.988)
+  // 3. Merged giant cursor position, scale & tool state (0.818 -> 0.96; hands off seamlessly to Act2Logo at 0.96)
   let showGiantCursor = false;
   let giantX = mergeX;
   let giantY = mergeY;
@@ -217,7 +216,7 @@ export function CurtainTransition({
   let giantGripping = false;
   let giantDirect = false;
 
-  if (isFused && progress <= EXIT_END) {
+  if (isFused && progress < DRAG_END) {
     showGiantCursor = true;
 
     if (progress < DRAG_START) {
@@ -236,15 +235,6 @@ export function CurtainTransition({
       giantScale = GIANT_SCALE * 0.92;
       giantGripping = true;
       giantDirect = true;
-    } else {
-      // Release & glide off top edge on tight arc (0.96 -> 0.988)
-      const exitT = EASE_MERGE(rangeProgress(progress, DRAG_END, EXIT_END));
-      const pos = evalPerpArc(cx, 0, cx + 82, -88, -1, 0.25, exitT);
-      giantX = pos.x;
-      giantY = pos.y;
-      giantScale = GIANT_SCALE;
-      giantGripping = false;
-      giantDirect = false;
     }
   }
 
