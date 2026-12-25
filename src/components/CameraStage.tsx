@@ -3,23 +3,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Lenis from "lenis";
 import { GLYPHS, subpathsToSvgD } from "@/data/glyphs";
-import { evaluateTimeline } from "@/data/timeline";
+import { cubicBezier, evaluateTimeline, rangeProgress } from "@/data/timeline";
 import { Act2CurveLoom } from "./Act2CurveLoom";
 import { Act3Logo } from "./Act3Logo";
 import { CurtainTransition } from "./CurtainTransition";
 import { HudTelemetry } from "./HudTelemetry";
+import { OutroLoop } from "./OutroLoop";
 import { type ScreenCursor, VectorCursorLayer } from "./VectorCursor";
 
 /**
- * Total scroll height = 2180vh (Black -> White -> Black 3-Act Sequence):
- *   0.000 -> 0.412 (~898vh): Act 1 — Macro-sculpt BEZIER (untouched pacing)
- *   0.412 -> 0.520 (~235vh): Hold + 3-into-1 cursor merge + bottom-up white Bézier curtain
- *   0.520 -> 0.772 (~549vh): Act 2 — The Curve Loom (16 strands + split-outward black inversion)
- *   0.772 -> 1.000 (~497vh): Act 3 — The Tension Ribbon (white on black)
+ * Total scroll height = 2460vh (Seamless Infinite 3-Act Loop):
+ *   0.000 -> 0.365 (~898vh): Act 1 — Macro-sculpt BEZIER (untouched pacing)
+ *   0.365 -> 0.461 (~236vh): Hold + 3-into-1 cursor merge + bottom-up white Bézier curtain
+ *   0.461 -> 0.684 (~549vh): Act 2 — The Curve Loom (16 strands + split-outward black inversion)
+ *   0.684 -> 0.886 (~497vh): Act 3 — The Tension Ribbon (white on black)
+ *   0.886 -> 1.000 (~280vh): Outro — Drain, redraw Act 1 Frame 0, and seamless wrap back to 0.00
  */
-const ACT1_END = 0.412;
-const ACT2_START = 0.52;
-const ACT3_START = 0.772;
+const ACT1_END = 0.365;
+const ACT2_START = 0.461;
+const ACT3_START = 0.684;
+const OUTRO_START = 0.886;
+
+const EASE_PROGRESS_RESET = cubicBezier(0.76, 0, 0.24, 1);
 
 const GRID_STEP = 40;
 /**
@@ -56,9 +61,16 @@ export function CameraStage() {
       lerp: 0.075,
       smoothWheel: true,
       syncTouch: true,
+      infinite: true,
     });
 
-    const syncProgress = () => {
+    const normalizeProgress = (raw: number): number => {
+      if (!Number.isFinite(raw)) return 0;
+      const wrapped = ((raw % 1) + 1) % 1;
+      return wrapped === 0 ? 0 : Math.max(0, Math.min(1, wrapped));
+    };
+
+    const syncFromWindow = () => {
       const el = containerRef.current;
       if (!el) return;
       const maxScroll = el.offsetHeight - window.innerHeight;
@@ -66,13 +78,14 @@ export function CameraStage() {
         setProgress(0);
         return;
       }
-      const next = Math.max(0, Math.min(1, window.scrollY / maxScroll));
-      setProgress(next);
+      setProgress(normalizeProgress(window.scrollY / maxScroll));
     };
 
-    lenis.on("scroll", syncProgress);
-    window.addEventListener("scroll", syncProgress, { passive: true });
-    syncProgress();
+    lenis.on("scroll", (e: { progress: number }) => {
+      setProgress(normalizeProgress(e.progress));
+    });
+    window.addEventListener("scroll", syncFromWindow, { passive: true });
+    syncFromWindow();
 
     let rafId = 0;
     const raf = (time: number) => {
@@ -84,12 +97,12 @@ export function CameraStage() {
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", updateViewport);
-      window.removeEventListener("scroll", syncProgress);
+      window.removeEventListener("scroll", syncFromWindow);
       lenis.destroy();
     };
   }, []);
 
-  // Remap raw progress p ∈ [0, 1] proportionally across the 3-act sequence
+  // Remap raw progress p ∈ [0, 1] proportionally across the 3-act sequence + seamless loop outro
   const act1Progress = Math.max(0, Math.min(1, progress / ACT1_END));
   const curtainPhase = Math.max(
     0,
@@ -107,7 +120,13 @@ export function CameraStage() {
   const act3Active = progress >= ACT3_START;
   const act3Progress = Math.max(
     0,
-    Math.min(1, (progress - ACT3_START) / (1 - ACT3_START))
+    Math.min(1, (progress - ACT3_START) / (OUTRO_START - ACT3_START))
+  );
+
+  const outroActive = progress >= OUTRO_START;
+  const outroProgress = Math.max(
+    0,
+    Math.min(1, (progress - OUTRO_START) / (1 - OUTRO_START))
   );
 
   const snapshot = useMemo(
@@ -115,14 +134,38 @@ export function CameraStage() {
     [act1Progress]
   );
 
-  const hudActLabel = act3Active
-    ? "ACT_03"
-    : act2Active
-      ? "ACT_02"
-      : "ACT_01";
+  // Retract bottom 1px progress bar smoothly back to 0% during Outro (0.48 -> 0.88) so wrap is invisible
+  const barAnchorAtReset = OUTRO_START + 0.48 * (1 - OUTRO_START);
+  let hudDisplayProgress = progress;
+  if (outroActive && outroProgress >= 0.48) {
+    const retractT = EASE_PROGRESS_RESET(
+      rangeProgress(outroProgress, 0.48, 0.88)
+    );
+    hudDisplayProgress = barAnchorAtReset * (1 - retractT);
+  }
 
+  let hudActLabel = "ACT_01";
   let hudTargetLabel = snapshot.activeTargetLabel;
-  if (act3Active) {
+  let hudCamera = snapshot.camera;
+
+  if (outroActive) {
+    if (outroProgress < 0.22) {
+      hudActLabel = "ACT_03";
+      hudTargetLabel = "ACT_03 / MARK_01 [LOCKED]";
+    } else if (outroProgress < 0.48) {
+      hudActLabel = "OUTRO";
+      hudTargetLabel = "OUTRO / RESET";
+    } else if (outroProgress < 0.88) {
+      hudActLabel = "OUTRO";
+      hudTargetLabel = "OUTRO / LOOP_00";
+    } else {
+      // Exact Frame-0 HUD match so the wrap to p = 0.00 is completely undetectable
+      hudActLabel = "ACT_01";
+      hudTargetLabel = "STAGE_00 [WIDE_VOID]";
+      hudCamera = { x: 720, y: 400, zoom: 1.0 };
+    }
+  } else if (act3Active) {
+    hudActLabel = "ACT_03";
     if (act3Progress < 0.06) {
       hudTargetLabel = "ACT_03 / ORDER: 01 [LINEAR]";
     } else if (act3Progress < 0.36) {
@@ -133,6 +176,7 @@ export function CameraStage() {
       hudTargetLabel = "ACT_03 / MARK_01 [LOCKED]";
     }
   } else if (act2Active) {
+    hudActLabel = "ACT_02";
     if (act2Progress < 0.26) {
       hudTargetLabel = "ACT_02 / LOOM [16_STRANDS]";
     } else if (act2Progress < 0.72) {
@@ -141,8 +185,12 @@ export function CameraStage() {
       hudTargetLabel = "TRANSITION: 02 → 03 [INVERT]";
     }
   } else if (curtainProgress >= 0.78) {
+    hudActLabel = "ACT_01";
     hudTargetLabel = "TRANSITION: 01 → 02";
   }
+
+  const showScrollPrompt =
+    snapshot.showScrollPrompt || (outroActive && outroProgress >= 0.82);
 
   // Native SVG viewBox camera matching exact viewport aspect ratio (zero CSS scaling blur)
   const safeW = Math.max(1, viewport.width);
@@ -217,7 +265,7 @@ export function CameraStage() {
   const baselineScreenY = ((520 - viewBoxY) / viewBoxH) * safeH;
 
   return (
-    <div ref={containerRef} className="relative h-[2180vh] w-full bg-black">
+    <div ref={containerRef} className="relative h-[2460vh] w-full bg-black">
       <div className="sticky top-0 h-screen w-screen overflow-hidden bg-black">
         {/* Full-Viewport Native SVG Camera (driven strictly by viewBox) */}
         <svg
@@ -522,20 +570,28 @@ export function CameraStage() {
           viewport={viewport}
         />
 
-        {/* Act 3 (Black): The Tension Ribbon (Linear -> Quadratic -> Cubic -> Solid White Wash) */}
+        {/* Act 3 (Black): The Tension Ribbon (Linear -> Quadratic -> Cubic -> Solid White Wash -> Outro Drain) */}
         <Act3Logo
           progress={act3Progress}
+          outroProgress={outroActive ? outroProgress : 0}
           active={act3Active}
+          viewport={viewport}
+        />
+
+        {/* Seamless Loop Outro: Redraw Act 1 Frame 0 pixel-for-pixel before Lenis wraps to 0.00 */}
+        <OutroLoop
+          progress={outroProgress}
+          active={outroActive}
           viewport={viewport}
         />
 
         {/* Minimal Clinical HUD Telemetry + 1px Bottom Progress Bar (difference-blended) */}
         <HudTelemetry
-          progress={progress}
-          camera={snapshot.camera}
+          progress={hudDisplayProgress}
+          camera={hudCamera}
           actLabel={hudActLabel}
           activeTargetLabel={hudTargetLabel}
-          showScrollPrompt={snapshot.showScrollPrompt}
+          showScrollPrompt={showScrollPrompt}
         />
       </div>
     </div>
