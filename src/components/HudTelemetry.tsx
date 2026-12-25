@@ -50,8 +50,8 @@ export function HudTelemetry({
         </div>
       </div>
 
-      {/* Bottom-Left Readout */}
-      <div className="absolute bottom-5 left-5 hidden sm:block sm:bottom-6 sm:left-7">
+      {/* Bottom-Left Readout (offset above Next.js dev indicator badge) */}
+      <div className="absolute bottom-14 left-5 hidden sm:block sm:bottom-14 sm:left-7">
         <span className="text-white/35">MODE: </span>
         <span className="text-white/65">CUBIC_INTERP</span>
       </div>

@@ -111,12 +111,20 @@ export function VectorCursorLayer({ cursors }: VectorCursorProps) {
       {cursors.map((cursor) => (
         <div
           key={cursor.id}
-          className="absolute left-0 top-0 will-change-transform"
+          className="absolute left-0 top-0"
           style={{
             transform: `translate3d(${cursor.screenX.toFixed(2)}px, ${cursor.screenY.toFixed(2)}px, 0)`,
           }}
         >
-          <CursorSvg tool={cursor.tool} gripping={cursor.gripping} />
+          {/* Tighten pointer scale slightly on drag to sell click-and-hold tension; tip stays locked at (0,0) */}
+          <div
+            style={{
+              transform: cursor.gripping ? "scale(0.92)" : "scale(1)",
+              transformOrigin: "0 0",
+            }}
+          >
+            <CursorSvg tool={cursor.tool} gripping={cursor.gripping} />
+          </div>
 
           {cursor.telemetry && (
             <div className="ml-4 mt-1.5 flex flex-col gap-0.5 whitespace-nowrap font-mono text-[10px] leading-[1.2] tracking-[0.06em] text-white/85">
