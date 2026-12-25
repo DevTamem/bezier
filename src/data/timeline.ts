@@ -129,8 +129,10 @@ interface CursorTrack {
   id: "C01" | "C02" | "C03";
   enterStart: number;
   entryPoint: Point;
-  exitEnd: number;
-  exitOffset: Point;
+  /** Time (Act 1 progress) when cursor finishes parking around the wide BEZIER wordmark */
+  parkEnd: number;
+  /** Artboard coordinate where cursor parks visibly around BEZIER for Act 2 handoff */
+  parkPoint: Point;
   exitArcSign: 1 | -1;
   tasks: CursorTask[];
 }
@@ -138,14 +140,15 @@ interface CursorTrack {
 /**
  * 3 persistent relay cursors (C01, C02, C03) weaving continuously across all 17 sculptural groups.
  * Cross-letter overlap: C01 jumps ahead to start the next letter while C02/C03 finish the current one.
+ * After finishing R, all 3 glide into balanced parked framing positions around BEZIER for the Act 2 merge.
  */
 const CURSOR_TRACKS: CursorTrack[] = [
   {
     id: "C01",
     enterStart: 0.045,
     entryPoint: { x: 80, y: 170 },
-    exitEnd: 0.905,
-    exitOffset: { x: 240, y: -180 },
+    parkEnd: 0.935,
+    parkPoint: { x: 1296, y: 224 },
     exitArcSign: -1,
     tasks: [
       { glyphIndex: 0, groupIndex: 0, dragStart: 0.085, dragEnd: 0.175, tool: "direct", arcSign: -1 }, // B upper bowl
@@ -160,8 +163,8 @@ const CURSOR_TRACKS: CursorTrack[] = [
     id: "C02",
     enterStart: 0.072,
     entryPoint: { x: 430, y: 630 },
-    exitEnd: 0.918,
-    exitOffset: { x: 260, y: 190 },
+    parkEnd: 0.945,
+    parkPoint: { x: 1284, y: 586 },
     exitArcSign: 1,
     tasks: [
       { glyphIndex: 0, groupIndex: 1, dragStart: 0.120, dragEnd: 0.205, tool: "pen", arcSign: 1 },     // B pinched waist
@@ -176,8 +179,8 @@ const CURSOR_TRACKS: CursorTrack[] = [
     id: "C03",
     enterStart: 0.105,
     entryPoint: { x: 140, y: 610 },
-    exitEnd: 0.888,
-    exitOffset: { x: -200, y: -210 },
+    parkEnd: 0.925,
+    parkPoint: { x: 148, y: 232 },
     exitArcSign: -1,
     tasks: [
       { glyphIndex: 0, groupIndex: 2, dragStart: 0.152, dragEnd: 0.238, tool: "direct", arcSign: 1 },  // B lower bowl
@@ -259,7 +262,7 @@ function evaluateRelayCursors(
   let telemetryAssigned = false;
 
   for (const track of CURSOR_TRACKS) {
-    if (p < track.enterStart || p > track.exitEnd) {
+    if (p < track.enterStart) {
       continue;
     }
 
@@ -281,16 +284,15 @@ function evaluateRelayCursors(
       continue;
     }
 
-    // 2. Exit travel arc after final task
+    // 2. Post-sculpt park arc -> hold cleanly around BEZIER for Act 2 cursor merge handoff
     const lastTask = tasks[tasks.length - 1];
     if (p > lastTask.dragEnd) {
       const fromPt = sampleTaskHandleAt(lastTask, lastTask.dragEnd);
-      const toPt = {
-        x: fromPt.x + track.exitOffset.x,
-        y: fromPt.y + track.exitOffset.y,
-      };
-      const u = EASE_TRAVEL(rangeProgress(p, lastTask.dragEnd, track.exitEnd));
-      const pos = evalQuadraticArc(fromPt, toPt, track.exitArcSign, u);
+      const u = EASE_TRAVEL(rangeProgress(p, lastTask.dragEnd, track.parkEnd));
+      const pos =
+        p >= track.parkEnd
+          ? track.parkPoint
+          : evalQuadraticArc(fromPt, track.parkPoint, track.exitArcSign, u);
       cursors.push({
         id: track.id,
         x: pos.x,
