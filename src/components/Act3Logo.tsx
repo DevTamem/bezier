@@ -13,6 +13,8 @@ import { type CursorTool, cubicBezier, rangeProgress } from "@/data/timeline";
 interface Act3LogoProps {
   /** Normalized Act 3 progress (0..1), active once Act 2 black inversion finishes */
   progress: number;
+  /** Normalized Outro progress (0..1) for draining and collapsing the ribbon cleanly */
+  outroProgress: number;
   active: boolean;
   viewport: {
     width: number;
@@ -136,8 +138,14 @@ interface MiniCursor {
   telemetry?: string;
 }
 
-export function Act3Logo({ progress: c, active, viewport }: Act3LogoProps) {
-  if (!active) return null;
+export function Act3Logo({
+  progress: c,
+  outroProgress: o,
+  active,
+  viewport,
+}: Act3LogoProps) {
+  // Hard cut off at o >= 0.48 once the ribbon has drained and collapsed into the center
+  if (!active || o >= 0.48) return null;
 
   const w = Math.max(1, viewport.width);
   const h = Math.max(1, viewport.height);
@@ -350,16 +358,21 @@ export function Act3Logo({ progress: c, active, viewport }: Act3LogoProps) {
     }
   }
 
-  // 3. Bottom-to-top solid #FFFFFF wash fill (0.74 -> 0.86)
-  const washFill = EASE_SCULPT(rangeProgress(c, 0.74, 0.86));
+  // 3. Bottom-to-top solid #FFFFFF wash fill (0.74 -> 0.86), reversing cleanly during Outro (0.22 -> 0.44)
+  const washIn = EASE_SCULPT(rangeProgress(c, 0.74, 0.86));
+  const washDrain = EASE_ARC(rangeProgress(o, 0.22, 0.44));
+  const washFill = Math.max(0, washIn * (1 - washDrain));
   const clipPad = 12;
   const clipTotalH = markSize + clipPad * 2;
   const clipBottom = originY + markSize + clipPad;
   const clipRectH = clipTotalH * washFill;
   const clipRectY = clipBottom - clipRectH;
 
-  // 4. Settle caption (0.86 -> 1.00)
-  const showCaption = c >= 0.86;
+  // Wireframe stroke retract during Outro (0.34 -> 0.48)
+  const strokeRetract = EASE_ARC(rangeProgress(o, 0.34, 0.48));
+
+  // 4. Settle caption (0.86 -> 1.00, hard cut off at o = 0.22)
+  const showCaption = c >= 0.86 && o < 0.22;
   const captionReveal = rangeProgress(c, 0.86, 0.92);
 
   return (
@@ -446,13 +459,16 @@ export function Act3Logo({ progress: c, active, viewport }: Act3LogoProps) {
             />
           )}
 
-          {/* Crisp 1px hollow white wireframe contour */}
+          {/* Crisp 1px hollow white wireframe contour (retracts cleanly during Outro 0.34 -> 0.48) */}
           <path
             d={pathD}
             fill="none"
             stroke="#FFFFFF"
             strokeWidth={1}
             vectorEffect="non-scaling-stroke"
+            pathLength={1}
+            strokeDasharray={strokeRetract > 0.001 ? 1 : undefined}
+            strokeDashoffset={strokeRetract > 0.001 ? strokeRetract : undefined}
           />
         </svg>
 
