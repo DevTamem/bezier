@@ -1,23 +1,17 @@
 "use client";
 
-import {
-  type ClosedSubpath,
-  type Point,
-  lerp,
-  subpathsToSvgD,
-} from "@/data/glyphs";
+import { type ClosedSubpath, type Point, subpathsToSvgD } from "@/data/glyphs";
 import {
   LOGO_CUBIC,
   LOGO_LINEAR,
   LOGO_QUADRATIC,
   interpolateLogoSubpath,
   mapLogoSubpathToScreen,
-  scaleSubpathX,
 } from "@/data/logoMark";
 import { type CursorTool, cubicBezier, rangeProgress } from "@/data/timeline";
 
-interface Act2LogoProps {
-  /** Normalized Act 2 progress (0..1), active when global progress >= 0.682 */
+interface Act3LogoProps {
+  /** Normalized Act 3 progress (0..1), active once Act 2 black inversion finishes */
   progress: number;
   active: boolean;
   viewport: {
@@ -26,11 +20,9 @@ interface Act2LogoProps {
   };
 }
 
-const EASE_DESCEND = cubicBezier(0.22, 1, 0.36, 1);
+const EASE_ARCH = cubicBezier(0.22, 1, 0.36, 1);
 const EASE_SCULPT = cubicBezier(0.16, 1, 0.3, 1);
 const EASE_ARC = cubicBezier(0.76, 0, 0.24, 1);
-
-const GIANT_SCALE = 2.8;
 
 function pad4(n: number): string {
   return Math.max(0, Math.round(n)).toString().padStart(4, "0");
@@ -67,23 +59,18 @@ function evalPerpArc(
   };
 }
 
-function Act2CursorSvg({
-  scale,
+function Act3CursorSvg({
   tool,
   gripping,
 }: {
-  scale: number;
   tool: CursorTool;
   gripping: boolean;
 }) {
-  const w = 16 * scale;
-  const h = 18 * scale;
-
   if (tool === "pen") {
     return (
       <svg
-        width={18 * scale}
-        height={18 * scale}
+        width={18}
+        height={18}
         viewBox="0 0 18 18"
         fill="none"
         className="block overflow-visible"
@@ -102,8 +89,8 @@ function Act2CursorSvg({
   if (tool === "direct") {
     return (
       <svg
-        width={w}
-        height={h}
+        width={16}
+        height={18}
         viewBox="0 0 16 18"
         fill="none"
         className="block overflow-visible"
@@ -122,8 +109,8 @@ function Act2CursorSvg({
 
   return (
     <svg
-      width={w}
-      height={h}
+      width={16}
+      height={18}
       viewBox="0 0 16 18"
       fill="none"
       className="block overflow-visible"
@@ -149,7 +136,7 @@ interface MiniCursor {
   telemetry?: string;
 }
 
-export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
+export function Act3Logo({ progress: c, active, viewport }: Act3LogoProps) {
   if (!active) return null;
 
   const w = Math.max(1, viewport.width);
@@ -157,29 +144,27 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
   const cx = w / 2;
   const cy = h / 2;
 
-  // Responsive emblem framing (~36% of viewport height on desktop, safely clamped on narrow screens)
+  // Responsive emblem framing (~36% of viewport height on desktop, identical to Act 2 handoff)
   const markSize = Math.min(w * 0.62, h * 0.36);
   const originX = cx - markSize / 2;
   const originY = cy - markSize / 2;
 
-  // 1. Compute live interpolated logo subpath (in 200x200 space -> mapped to screen pixels)
-  const showShape = a >= 0.12;
-  const showConstruction = a >= 0.12 && a < 0.76;
-  const showHandles = a >= 0.22 && a < 0.76;
+  const showConstruction = c < 0.72;
+  const showHandles = c >= 0.04 && c < 0.72;
 
+  // 1. Live interpolated subpath: starts directly from LOGO_LINEAR -> LOGO_QUADRATIC -> LOGO_CUBIC
   let logoSubpath: ClosedSubpath = LOGO_LINEAR;
 
-  if (a < 0.22) {
-    const draftT = EASE_SCULPT(rangeProgress(a, 0.12, 0.22));
-    logoSubpath = scaleSubpathX(LOGO_LINEAR, Math.max(0.001, draftT));
-  } else if (a < 0.46) {
-    const quadT = EASE_DESCEND(rangeProgress(a, 0.22, 0.46));
+  if (c < 0.06) {
+    logoSubpath = LOGO_LINEAR;
+  } else if (c < 0.36) {
+    const quadT = EASE_ARCH(rangeProgress(c, 0.06, 0.36));
     logoSubpath = interpolateLogoSubpath(LOGO_LINEAR, LOGO_QUADRATIC, quadT);
-  } else if (a < 0.76) {
+  } else if (c < 0.72) {
     // Staggered AE-style pull from Quadratic -> Cubic Tension Ribbon
-    const leftT = EASE_SCULPT(rangeProgress(a, 0.51, 0.72));
-    const midT = EASE_SCULPT(rangeProgress(a, 0.54, 0.74));
-    const rightT = EASE_SCULPT(rangeProgress(a, 0.56, 0.76));
+    const leftT = EASE_SCULPT(rangeProgress(c, 0.42, 0.68));
+    const midT = EASE_SCULPT(rangeProgress(c, 0.45, 0.7));
+    const rightT = EASE_SCULPT(rangeProgress(c, 0.48, 0.72));
     logoSubpath = interpolateLogoSubpath(LOGO_QUADRATIC, LOGO_CUBIC, [
       leftT, // seg 0: left outer crest
       rightT, // seg 1: right inner trough
@@ -200,13 +185,6 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
   );
   const pathD = subpathsToSvgD([screenSub]);
 
-  // Reference screen points for cursor arcs & 1:1 drag locks
-  const linearScreen = mapLogoSubpathToScreen(
-    LOGO_LINEAR,
-    originX,
-    originY,
-    markSize
-  );
   const quadScreen = mapLogoSubpathToScreen(
     LOGO_QUADRATIC,
     originX,
@@ -214,81 +192,41 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
     markSize
   );
 
-  // Key live anchor/handle points on screenSub
   const liveLT = screenSub.start;
   const liveMT = screenSub.segments[0].end;
   const liveRT = screenSub.segments[1].end;
   const liveLeftCp1 = screenSub.segments[0].cp1;
   const liveRightCp1 = screenSub.segments[3].cp1;
 
-  // 2. Giant cursor descent (0.00 -> 0.09, hard cut off at a = 0.09)
-  const showGiant = a < 0.09;
-  const descendT = EASE_DESCEND(rangeProgress(a, 0.0, 0.09));
-  const giantY = lerp(0, cy, descendT);
-
-  // 3. Split reticle flash at viewport center (0.09 -> 0.13)
-  const showReticle = a >= 0.09 && a < 0.13;
-  const reticleRaw = rangeProgress(a, 0.09, 0.13);
-  const reticleEase = EASE_SCULPT(reticleRaw);
-  const reticleSize = lerp(8, 48, reticleEase);
-  const reticleHalf = reticleSize / 2;
-  const reticleOpacity = 1 - reticleRaw;
-
-  // 4. Three tiny anonymous cursors (C01, C02, C03) from a = 0.09 -> 0.86
+  // 2. 3 Persistent Anonymous Cursors received directly from Act 2's linear bar handoff
   const cursors: MiniCursor[] = [];
-  const showSplitTriangle = a >= 0.09 && a < 0.14;
-
-  // Gripped anchor indices (0=MT, 1=RT, 2=RB, 3=MB, 4=LB, 5=LT)
   const grippedAnchors = new Set<number>();
   const grippedHandles = new Set<string>();
 
-  if (a >= 0.09 && a <= 0.86) {
-    const centerPt = { x: cx, y: cy };
-    const linearLeftDraftStart = { x: cx - 4, y: linearScreen.start.y };
-    const linearRightDraftStart = { x: cx + 4, y: linearScreen.segments[1].end.y };
-    const linearMidTop = linearScreen.segments[0].end;
-
-    if (a < 0.12) {
-      // Split & arc outward from center to draft starting points
-      const u = EASE_ARC(rangeProgress(a, 0.09, 0.12));
-      const p1 = evalPerpArc(centerPt, linearLeftDraftStart, -1, 0.45, u);
-      const p2 = evalPerpArc(centerPt, linearMidTop, 1, 0.35, u);
-      const p3 = evalPerpArc(centerPt, linearRightDraftStart, 1, 0.45, u);
+  if (c <= 0.86) {
+    if (c < 0.06) {
+      // Brief settled grip on the white Linear bar handed off from Act 2
+      grippedAnchors.add(5);
+      grippedAnchors.add(0);
+      grippedAnchors.add(1);
       cursors.push(
-        { id: "C01", x: p1.x, y: p1.y, tool: u > 0.7 ? "direct" : "move", gripping: false },
-        { id: "C02", x: p2.x, y: p2.y, tool: "move", gripping: false },
-        { id: "C03", x: p3.x, y: p3.y, tool: u > 0.7 ? "direct" : "move", gripping: false }
-      );
-    } else if (a < 0.22) {
-      // Draft the Linear bar outward from center (C01 pulls left, C03 pulls right, C02 hovers MT)
-      const u = EASE_ARC(rangeProgress(a, 0.12, 0.22));
-      const c2Pos = evalPerpArc(
-        { x: cx, y: linearMidTop.y - 26 },
-        linearMidTop,
-        1,
-        0.2,
-        u
-      );
-      grippedAnchors.add(5); // LT
-      grippedAnchors.add(1); // RT
-      cursors.push(
+        { id: "C01", x: liveLT.x, y: liveLT.y, tool: "direct", gripping: true },
         {
-          id: "C01",
-          x: liveLT.x,
-          y: liveLT.y,
+          id: "C02",
+          x: liveMT.x,
+          y: liveMT.y,
           tool: "direct",
           gripping: true,
           telemetry: `ORD:01  W:${pad4(liveRT.x - liveLT.x)}`,
         },
-        { id: "C02", x: c2Pos.x, y: c2Pos.y, tool: u > 0.75 ? "direct" : "move", gripping: false },
         { id: "C03", x: liveRT.x, y: liveRT.y, tool: "direct", gripping: true }
       );
-    } else if (a < 0.46) {
-      // Linear -> Quadratic: C02 drags MT upward into arch while C01 & C03 anchor LT/RT
-      grippedAnchors.add(0); // MT
-      grippedAnchors.add(5); // LT
-      grippedAnchors.add(1); // RT
-      const quadPct = Math.round(rangeProgress(a, 0.22, 0.46) * 100);
+    } else if (c < 0.36) {
+      // Linear -> Quadratic: C02 drags MT upward into arch while C01 & C03 pin LT/RT
+      grippedAnchors.add(0);
+      grippedAnchors.add(5);
+      grippedAnchors.add(1);
+      const quadPct = Math.round(rangeProgress(c, 0.06, 0.36) * 100);
       cursors.push(
         { id: "C01", x: liveLT.x, y: liveLT.y, tool: "direct", gripping: true },
         {
@@ -301,9 +239,9 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
         },
         { id: "C03", x: liveRT.x, y: liveRT.y, tool: "direct", gripping: true }
       );
-    } else if (a < 0.51) {
+    } else if (c < 0.42) {
       // Curved relay arc from Quadratic anchors to Cubic S-curve control handles
-      const u = EASE_ARC(rangeProgress(a, 0.46, 0.51));
+      const u = EASE_ARC(rangeProgress(c, 0.36, 0.42));
       const p1 = evalPerpArc(
         quadScreen.start,
         quadScreen.segments[0].cp1,
@@ -324,11 +262,11 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
         { id: "C02", x: p2.x, y: p2.y, tool: "pen", gripping: false },
         { id: "C03", x: p3.x, y: p3.y, tool: u > 0.72 ? "direct" : "move", gripping: false }
       );
-    } else if (a < 0.76) {
+    } else if (c < 0.72) {
       // Quadratic -> Cubic: staggered S-curve pull into final Tension Ribbon
-      const c1Grip = a >= 0.51 && a <= 0.72;
-      const c2Grip = a >= 0.54 && a <= 0.74;
-      const c3Grip = a >= 0.56 && a <= 0.76;
+      const c1Grip = c >= 0.42 && c <= 0.68;
+      const c2Grip = c >= 0.45 && c <= 0.7;
+      const c3Grip = c >= 0.48 && c <= 0.72;
 
       if (c1Grip) {
         grippedHandles.add("0-cp1");
@@ -367,10 +305,10 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
         }
       );
     } else {
-      // Release & glide cleanly off-screen along smooth staggered curved arcs (0.76 -> 0.86)
-      const u1 = EASE_ARC(rangeProgress(a, 0.76, 0.845));
-      const u2 = EASE_ARC(rangeProgress(a, 0.772, 0.852));
-      const u3 = EASE_ARC(rangeProgress(a, 0.782, 0.86));
+      // Release & glide cleanly off-screen along staggered curved arcs (0.72 -> 0.86)
+      const u1 = EASE_ARC(rangeProgress(c, 0.72, 0.835));
+      const u2 = EASE_ARC(rangeProgress(c, 0.735, 0.848));
+      const u3 = EASE_ARC(rangeProgress(c, 0.748, 0.86));
 
       const cubicScreen = mapLogoSubpathToScreen(
         LOGO_CUBIC,
@@ -412,21 +350,21 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
     }
   }
 
-  // 5. Bottom-to-top solid #000000 wash fill (0.78 -> 0.88)
-  const washFill = EASE_SCULPT(rangeProgress(a, 0.78, 0.88));
+  // 3. Bottom-to-top solid #FFFFFF wash fill (0.74 -> 0.86)
+  const washFill = EASE_SCULPT(rangeProgress(c, 0.74, 0.86));
   const clipPad = 12;
   const clipTotalH = markSize + clipPad * 2;
   const clipBottom = originY + markSize + clipPad;
   const clipRectH = clipTotalH * washFill;
   const clipRectY = clipBottom - clipRectH;
 
-  // 6. Settle caption (0.88 -> 1.00)
-  const showCaption = a >= 0.88;
-  const captionReveal = rangeProgress(a, 0.88, 0.93);
+  // 4. Settle caption (0.86 -> 1.00)
+  const showCaption = c >= 0.86;
+  const captionReveal = rangeProgress(c, 0.86, 0.92);
 
   return (
     <>
-      {/* Layer 1: Black Tension Ribbon Wireframe, Construction Box & Bottom-Up Solid Wash Fill */}
+      {/* Layer 1: White Tension Ribbon Wireframe, Construction Box & Bottom-Up Solid #FFFFFF Wash Fill */}
       <div
         className="pointer-events-none fixed inset-0 z-25 overflow-hidden"
         aria-hidden="true"
@@ -439,7 +377,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
           preserveAspectRatio="none"
         >
           <defs>
-            <clipPath id="act2-mark-wash-clip">
+            <clipPath id="act3-mark-wash-clip">
               <rect
                 x={originX - clipPad}
                 y={clipRectY}
@@ -449,7 +387,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
             </clipPath>
           </defs>
 
-          {/* Faint 1px square construction bounding box during sculpting (hard cut off at 0.76) */}
+          {/* Faint 1px white construction bounding box during sculpting (hard cut off at 0.72) */}
           {showConstruction && (
             <g>
               <rect
@@ -458,17 +396,16 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                 width={markSize}
                 height={markSize}
                 fill="none"
-                stroke="rgba(0, 0, 0, 0.12)"
+                stroke="rgba(255, 255, 255, 0.14)"
                 strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Faint center crosshair inside construction frame */}
               <line
                 x1={cx - 8}
                 y1={cy}
                 x2={cx + 8}
                 y2={cy}
-                stroke="rgba(0, 0, 0, 0.14)"
+                stroke="rgba(255, 255, 255, 0.16)"
                 strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
@@ -477,11 +414,10 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                 y1={cy - 8}
                 x2={cx}
                 y2={cy + 8}
-                stroke="rgba(0, 0, 0, 0.14)"
+                stroke="rgba(255, 255, 255, 0.16)"
                 strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Corner registration ticks */}
               {[
                 [originX, originY, 1, 1],
                 [originX + markSize, originY, -1, 1],
@@ -492,7 +428,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                   key={`b-tick-${idx}`}
                   d={`M ${tx} ${ty + dy * 8} L ${tx} ${ty} L ${tx + dx * 8} ${ty}`}
                   fill="none"
-                  stroke="rgba(0, 0, 0, 0.35)"
+                  stroke="rgba(255, 255, 255, 0.38)"
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
                 />
@@ -500,32 +436,30 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
             </g>
           )}
 
-          {/* Solid #000000 wash fill clipped bottom -> top */}
-          {showShape && washFill > 0 && (
+          {/* Solid #FFFFFF wash fill clipped bottom -> top */}
+          {washFill > 0 && (
             <path
               d={pathD}
-              fill="#000000"
+              fill="#FFFFFF"
               stroke="none"
-              clipPath="url(#act2-mark-wash-clip)"
+              clipPath="url(#act3-mark-wash-clip)"
             />
           )}
 
-          {/* Crisp 1px hollow black wireframe contour */}
-          {showShape && (
-            <path
-              d={pathD}
-              fill="none"
-              stroke="#000000"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
+          {/* Crisp 1px hollow white wireframe contour */}
+          <path
+            d={pathD}
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+          />
         </svg>
 
         {/* Settle Caption beneath the locked Tension Ribbon */}
         {showCaption && (
           <div
-            className="fixed left-1/2 -translate-x-1/2 whitespace-nowrap font-mono text-[11px] uppercase tracking-[0.38em] text-black sm:text-xs"
+            className="fixed left-1/2 -translate-x-1/2 whitespace-nowrap font-mono text-[11px] uppercase tracking-[0.38em] text-white sm:text-xs"
             style={{
               top: `${Math.min(h - 56, originY + markSize + 36)}px`,
               opacity: captionReveal > 0.2 ? 1 : 0,
@@ -536,7 +470,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
         )}
       </div>
 
-      {/* Layer 2: Difference-Blended Reticle, Live Tangent Handles, Anchors & Cursors */}
+      {/* Layer 2: Difference-Blended Tangent Handles, Anchors & 3 Cursors */}
       <div
         className="pointer-events-none fixed inset-0 z-35 overflow-hidden"
         style={{ mixBlendMode: "difference" }}
@@ -549,65 +483,6 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
           className="block h-full w-full"
           preserveAspectRatio="none"
         >
-          {/* Crisp 1px expanding square reticle flash on Giant -> 3 split */}
-          {showReticle && reticleOpacity > 0.01 && (
-            <g
-              stroke={`rgba(255, 255, 255, ${reticleOpacity.toFixed(3)})`}
-              strokeWidth={1}
-              fill="none"
-            >
-              <rect
-                x={cx - reticleHalf}
-                y={cy - reticleHalf}
-                width={reticleSize}
-                height={reticleSize}
-                vectorEffect="non-scaling-stroke"
-              />
-              <line
-                x1={cx - reticleHalf - 8}
-                y1={cy}
-                x2={cx - reticleHalf}
-                y2={cy}
-                vectorEffect="non-scaling-stroke"
-              />
-              <line
-                x1={cx + reticleHalf}
-                y1={cy}
-                x2={cx + reticleHalf + 8}
-                y2={cy}
-                vectorEffect="non-scaling-stroke"
-              />
-              <line
-                x1={cx}
-                y1={cy - reticleHalf - 8}
-                x2={cx}
-                y2={cy - reticleHalf}
-                vectorEffect="non-scaling-stroke"
-              />
-              <line
-                x1={cx}
-                y1={cy + reticleHalf}
-                x2={cx}
-                y2={cy + reticleHalf + 8}
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          )}
-
-          {/* Brief expanding 1px triangle linking C01 <-> C02 <-> C03 after split */}
-          {showSplitTriangle && cursors.length === 3 && (
-            <polygon
-              points={cursors
-                .map((c) => `${c.x.toFixed(2)},${c.y.toFixed(2)}`)
-                .join(" ")}
-              fill="none"
-              stroke="rgba(255, 255, 255, 0.22)"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-
-          {/* Live Bézier Tangent Handles & Anchor Points (hard cut off at a = 0.76) */}
           {showHandles && (
             <g>
               {screenSub.segments.map((seg, segIdx) => {
@@ -631,7 +506,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                 const cp2Grip = grippedHandles.has(`${segIdx}-cp2`);
 
                 return (
-                  <g key={`h-seg-${segIdx}`}>
+                  <g key={`h3-seg-${segIdx}`}>
                     {showCp1 && (
                       <>
                         <line
@@ -640,7 +515,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                           x2={seg.cp1.x}
                           y2={seg.cp1.y}
                           stroke={
-                            cp1Grip ? "#FFFFFF" : "rgba(255, 255, 255, 0.4)"
+                            cp1Grip ? "#FFFFFF" : "rgba(255, 255, 255, 0.45)"
                           }
                           strokeWidth={1}
                           vectorEffect="non-scaling-stroke"
@@ -664,7 +539,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                           x2={seg.cp2.x}
                           y2={seg.cp2.y}
                           stroke={
-                            cp2Grip ? "#FFFFFF" : "rgba(255, 255, 255, 0.4)"
+                            cp2Grip ? "#FFFFFF" : "rgba(255, 255, 255, 0.45)"
                           }
                           strokeWidth={1}
                           vectorEffect="non-scaling-stroke"
@@ -689,7 +564,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                 const isGripped = grippedAnchors.has(segIdx);
                 return (
                   <rect
-                    key={`a-anc-${segIdx}`}
+                    key={`a3-anc-${segIdx}`}
                     x={seg.end.x - 3}
                     y={seg.end.y - 3}
                     width={6}
@@ -705,19 +580,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
           )}
         </svg>
 
-        {/* Giant Cursor descending from (w/2, 0) -> (w/2, h/2) before splitting */}
-        {showGiant && (
-          <div
-            className="absolute left-0 top-0"
-            style={{
-              transform: `translate3d(${cx.toFixed(2)}px, ${giantY.toFixed(2)}px, 0)`,
-            }}
-          >
-            <Act2CursorSvg scale={GIANT_SCALE} tool="move" gripping={false} />
-          </div>
-        )}
-
-        {/* 3 Tiny Anonymous Cursors (C01, C02, C03) + Live Telemetry */}
+        {/* 3 Persistent Anonymous Cursors + Live Telemetry */}
         {cursors.map((c) => (
           <div
             key={c.id}
@@ -732,7 +595,7 @@ export function Act2Logo({ progress: a, active, viewport }: Act2LogoProps) {
                 transformOrigin: "0 0",
               }}
             >
-              <Act2CursorSvg scale={1} tool={c.tool} gripping={c.gripping} />
+              <Act3CursorSvg tool={c.tool} gripping={c.gripping} />
             </div>
 
             {c.telemetry && (

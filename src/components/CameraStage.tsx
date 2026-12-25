@@ -4,19 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Lenis from "lenis";
 import { GLYPHS, subpathsToSvgD } from "@/data/glyphs";
 import { evaluateTimeline } from "@/data/timeline";
-import { Act2Logo } from "./Act2Logo";
+import { Act2CurveLoom } from "./Act2CurveLoom";
+import { Act3Logo } from "./Act3Logo";
 import { CurtainTransition } from "./CurtainTransition";
 import { HudTelemetry } from "./HudTelemetry";
 import { type ScreenCursor, VectorCursorLayer } from "./VectorCursor";
 
 /**
- * Total scroll height = 1660vh:
- *   0.000 -> 0.540 (~896vh): Act 1 (100% untouched pacing)
- *   0.540 -> 0.682 (~236vh): Hold + 3-into-1 cursor merge + bottom-up Bézier curtain
- *   0.682 -> 1.000 (~528vh): Act 2 — The Tension Ribbon
+ * Total scroll height = 2180vh (Black -> White -> Black 3-Act Sequence):
+ *   0.000 -> 0.412 (~898vh): Act 1 — Macro-sculpt BEZIER (untouched pacing)
+ *   0.412 -> 0.520 (~235vh): Hold + 3-into-1 cursor merge + bottom-up white Bézier curtain
+ *   0.520 -> 0.772 (~549vh): Act 2 — The Curve Loom (16 strands + split-outward black inversion)
+ *   0.772 -> 1.000 (~497vh): Act 3 — The Tension Ribbon (white on black)
  */
-const ACT1_END = 0.54;
-const ACT2_START = 0.682;
+const ACT1_END = 0.412;
+const ACT2_START = 0.52;
+const ACT3_START = 0.772;
 
 const GRID_STEP = 40;
 /**
@@ -86,7 +89,7 @@ export function CameraStage() {
     };
   }, []);
 
-  // Remap raw progress p ∈ [0, 1] proportionally so Act 1 (~896vh) & Curtain (~236vh) keep exact pacing
+  // Remap raw progress p ∈ [0, 1] proportionally across the 3-act sequence
   const act1Progress = Math.max(0, Math.min(1, progress / ACT1_END));
   const curtainPhase = Math.max(
     0,
@@ -94,10 +97,17 @@ export function CameraStage() {
   );
   // Maps curtainPhase [0, 1] into CurtainTransition's exact internal [0.76, 0.96] window
   const curtainProgress = 0.76 + curtainPhase * 0.2;
+
   const act2Active = progress >= ACT2_START;
   const act2Progress = Math.max(
     0,
-    Math.min(1, (progress - ACT2_START) / (1 - ACT2_START))
+    Math.min(1, (progress - ACT2_START) / (ACT3_START - ACT2_START))
+  );
+
+  const act3Active = progress >= ACT3_START;
+  const act3Progress = Math.max(
+    0,
+    Math.min(1, (progress - ACT3_START) / (1 - ACT3_START))
   );
 
   const snapshot = useMemo(
@@ -105,17 +115,30 @@ export function CameraStage() {
     [act1Progress]
   );
 
-  const hudActLabel = act2Active ? "ACT_02" : "ACT_01";
+  const hudActLabel = act3Active
+    ? "ACT_03"
+    : act2Active
+      ? "ACT_02"
+      : "ACT_01";
+
   let hudTargetLabel = snapshot.activeTargetLabel;
-  if (act2Active) {
-    if (act2Progress < 0.22) {
-      hudTargetLabel = "ACT_02 / ORDER: 01 [LINEAR]";
-    } else if (act2Progress < 0.46) {
-      hudTargetLabel = "ACT_02 / ORDER: 02 [QUADRATIC]";
-    } else if (act2Progress < 0.76) {
-      hudTargetLabel = "ACT_02 / ORDER: 03 [CUBIC]";
+  if (act3Active) {
+    if (act3Progress < 0.06) {
+      hudTargetLabel = "ACT_03 / ORDER: 01 [LINEAR]";
+    } else if (act3Progress < 0.36) {
+      hudTargetLabel = "ACT_03 / ORDER: 02 [QUADRATIC]";
+    } else if (act3Progress < 0.72) {
+      hudTargetLabel = "ACT_03 / ORDER: 03 [CUBIC]";
     } else {
-      hudTargetLabel = "ACT_02 / MARK_01 [LOCKED]";
+      hudTargetLabel = "ACT_03 / MARK_01 [LOCKED]";
+    }
+  } else if (act2Active) {
+    if (act2Progress < 0.26) {
+      hudTargetLabel = "ACT_02 / LOOM [16_STRANDS]";
+    } else if (act2Progress < 0.72) {
+      hudTargetLabel = "ACT_02 / TORSION [WAVE]";
+    } else {
+      hudTargetLabel = "TRANSITION: 02 → 03 [INVERT]";
     }
   } else if (curtainProgress >= 0.78) {
     hudTargetLabel = "TRANSITION: 01 → 02";
@@ -194,7 +217,7 @@ export function CameraStage() {
   const baselineScreenY = ((520 - viewBoxY) / viewBoxH) * safeH;
 
   return (
-    <div ref={containerRef} className="relative h-[1660vh] w-full bg-black">
+    <div ref={containerRef} className="relative h-[2180vh] w-full bg-black">
       <div className="sticky top-0 h-screen w-screen overflow-hidden bg-black">
         {/* Full-Viewport Native SVG Camera (driven strictly by viewBox) */}
         <svg
@@ -484,17 +507,25 @@ export function CameraStage() {
         {/* 3 Persistent Anonymous Relay Cursors (hand off cleanly to CurtainTransition at p = 0.78) */}
         <VectorCursorLayer cursors={act1VisibleCursors} />
 
-        {/* Act 1 -> Act 2 3-into-1 Cursor Merge + Bottom-Up Bézier Curtain Transition */}
+        {/* Act 1 -> Act 2 3-into-1 Cursor Merge + Bottom-Up White Bézier Curtain */}
         <CurtainTransition
           progress={curtainProgress}
           viewport={viewport}
           parkedCursors={parkedCursors}
         />
 
-        {/* Act 2: The Tension Ribbon (Linear -> Quadratic -> Cubic) */}
-        <Act2Logo
+        {/* Act 2 (White): The Curve Loom (16 Optical Wave Strands + Split-Outward Black Inversion) */}
+        <Act2CurveLoom
           progress={act2Progress}
           active={act2Active}
+          handedOffToAct3={act3Active}
+          viewport={viewport}
+        />
+
+        {/* Act 3 (Black): The Tension Ribbon (Linear -> Quadratic -> Cubic -> Solid White Wash) */}
+        <Act3Logo
+          progress={act3Progress}
+          active={act3Active}
           viewport={viewport}
         />
 
